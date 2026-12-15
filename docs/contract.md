@@ -122,8 +122,8 @@ subclass is refused):
 Anything else your method returns is a refusal. **If your method raises, the act fails and nothing is done**; the
 engine records only the exception's class, never its text. An authorizer must be an instance, not a class.
 
-**How an authorizer runs.** Unlike an adapter's members, it runs in the engine's own process, while the engine
-holds the lock that every other act and every autonomous cycle waits on, and the engine does not bound the call.
+**How an authorizer runs.** Unlike an adapter's members, it runs in the engine's own process; while it runs,
+every other act and every autonomous cycle waits, and the engine does not bound the call.
 So answer promptly from what your system already holds: collect a person's approval before the act is requested,
 and only look it up here; never wait on a person or a network call that can hang; never start a thread; and never
 open the engine's database or its evidence, or read the engine through its inspection interface, from inside the
