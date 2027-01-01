@@ -13,7 +13,8 @@ deadline): no subprocess, no write, no other request.
   ``paused`` or ``removing``.
 - *healthy*: judged only on a running container, by the image's own
   ``HEALTHCHECK``: ``healthy`` or ``unhealthy``; ``starting`` and an image
-  without a health check are inconclusive.
+  without a health check (no health state, or the daemon's word ``none``)
+  are inconclusive.
 
 **Identity.** The container must carry its Compose project and service
 labels, or the look is ``container_mismatch``. The fingerprint is the target,
@@ -71,6 +72,7 @@ _RUNNING = "running"
 _DOWN = frozenset({"exited", "dead", "restarting"})
 _PASSING = frozenset({"created", "paused", "removing"})
 _HEALTH = frozenset({"healthy", "unhealthy", "starting"})
+_NO_CHECK = "none"  # how the Docker API may spell "no health check", besides leaving it out
 _NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 _STATUS_CODE = re.compile(rb"[0-9]{3}")
 _LENGTH = re.compile(rb"[0-9]{1,9}")
@@ -274,6 +276,8 @@ class ComposeHealthAdapter:
         if check is None:
             return word, "undeclared"
         health = check.get("Status") if isinstance(check, dict) else None
+        if health == _NO_CHECK:
+            return word, "undeclared"
         if type(health) is not str or health not in _HEALTH:
             raise _Refused("state_unrecognised")
         return word, health

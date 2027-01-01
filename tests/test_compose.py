@@ -57,6 +57,7 @@ def _adapter(socket_path: str, **kwargs: Any) -> ComposeHealthAdapter:
         ("running", "unhealthy", H, B),
         ("running", "starting", H, U),
         ("running", None, H, U),
+        ("running", "none", H, U),
         ("exited", "unhealthy", B, U),
         ("dead", None, B, U),
         ("restarting", "starting", B, U),
@@ -242,3 +243,11 @@ def test_the_adapter_meets_the_contract(daemon: FakeDockerDaemon) -> None:
 def test_the_two_condition_classes_must_differ() -> None:
     with pytest.raises(ContractError):
         ComposePredicates(down_condition="service_bad", unhealthy_condition="service_bad")
+
+
+@pytest.mark.parametrize("health", [None, "none"], ids=["left-out", "the-word-none"])
+def test_a_container_without_a_health_check_says_so(
+    daemon: FakeDockerDaemon, health: str | None
+) -> None:
+    look = _adapter(daemon.serve(_answer("running", health))).observe(TARGET, HEALTHY)
+    assert (look.outcome, look.reason_code) == (U, "health_undeclared")
