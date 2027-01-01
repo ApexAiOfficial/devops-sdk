@@ -279,6 +279,20 @@ def test_the_adapter_wrapper_converts_every_answer(stand_in: None) -> None:
         bridge.EngineTargetAdapter(object())  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [0, True, float("nan"), float("inf"), 10**400, "5"],
+    ids=["zero", "bool", "nan", "infinite", "huge", "text"],
+)
+def test_a_time_bound_the_engine_could_not_use_is_a_contract_error(bad: Any) -> None:
+    adapter = ComposeHealthAdapter({"web": ComposeService("example", "app")},
+                                   socket_path="/nonexistent/docker.sock")  # fmt: skip
+    wrapped = bridge.EngineTargetAdapter(adapter)
+    adapter._timeout = bad
+    with pytest.raises(ContractError, match="observation_timeout_seconds"):
+        _ = wrapped.observation_timeout_seconds
+
+
 def test_a_read_only_wiring_allows_nothing(stand_in: None) -> None:
     adapter = ComposeHealthAdapter({"web": ComposeService("example", "app")},
                                    socket_path="/run/docker.sock")  # fmt: skip

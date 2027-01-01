@@ -10,13 +10,18 @@ requires a regular file that no one but its owner can write (and, when
 one JSON object. Every failure is a closed refusal code, ``<prefix>_missing``,
 ``_unreadable``, ``_not_a_file``, ``_unsafe``, ``_oversized`` or
 ``_malformed``, and nothing the file holds is ever put into a refusal.
+
+Every float in the document is finite: ``NaN``, ``Infinity`` and a number
+too large for a float (``1e999``) are ``_malformed``, since a comparison
+with one of them quietly answers the wrong way. An integer keeps its full
+size, so range-check one before doing arithmetic with it.
+
 Interpreting the document is the host's: the values that mean healthy or
 broken belong to the system that writes it.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 from collections.abc import Collection, Mapping
@@ -24,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from apexai_devops_sdk._bounded import finite_json, read_capped
 from apexai_devops_sdk.contract import CLOSED_WORD, ContractError
 
 DEFAULT_MAX_BYTES: Final = 64 * 1024
@@ -75,7 +81,7 @@ def read_json_status(
             trusted_owners is not None and info.st_uid not in trusted_owners
         ):
             return StatusRead(None, f"{prefix}_unsafe")
-        raw = os.read(descriptor, max_bytes + 1)
+        raw = read_capped(descriptor, max_bytes)
     except OSError:
         return StatusRead(None, f"{prefix}_unreadable")
     finally:
@@ -83,7 +89,7 @@ def read_json_status(
     if len(raw) > max_bytes:
         return StatusRead(None, f"{prefix}_oversized")
     try:
-        document = json.loads(raw.decode("utf-8"))
+        document = finite_json(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         return StatusRead(None, f"{prefix}_malformed")
     if not isinstance(document, dict):

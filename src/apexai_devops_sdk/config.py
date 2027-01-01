@@ -19,10 +19,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
+from apexai_devops_sdk._bounded import read_capped
 from apexai_devops_sdk.contract import IDENTIFIER
 
 MAX_SECRET_FILE_BYTES: Final = 4096
 _KEY: Final = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+_INTEGER: Final = re.compile(r"[+-]?[0-9]+")
 
 
 class SettingError(ValueError):
@@ -57,13 +59,20 @@ def identifiers(
 
 
 def integers(environ: Mapping[str, str], name: str) -> tuple[int, ...]:
-    """A comma-separated list of distinct, non-zero integers (chat ids, for example)."""
+    """A comma-separated list of distinct, non-zero integers (chat ids, for example).
+
+    Each is a sign and the digits 0 to 9 only: ``int`` alone would also take
+    ``1_000`` and the digits of other scripts.
+    """
 
     parts = [part.strip() for part in setting(environ, name).split(",") if part.strip()]
+    refused = SettingError(f"{name} must be comma-separated integers")
+    if not all(_INTEGER.fullmatch(part) for part in parts):
+        raise refused
     try:
         values = tuple(int(part) for part in parts)
-    except ValueError:
-        raise SettingError(f"{name} must be comma-separated integers") from None
+    except ValueError:  # more digits than Python converts
+        raise refused from None
     if not values or len(set(values)) != len(values) or 0 in values:
         raise SettingError(f"{name} must be distinct, non-zero integers")
     return values
@@ -108,7 +117,7 @@ def read_secret_file(
             or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
         ):
             return None
-        raw = os.read(descriptor, max_bytes + 1)
+        raw = read_capped(descriptor, max_bytes)
     except OSError:
         return None
     finally:

@@ -39,6 +39,9 @@ CONTRACT_VERSION: Final = "1"
 MAX_DETAIL_BYTES: Final = 4096
 """An observation's ``detail``, as compact JSON, is at most this many bytes."""
 
+MAX_INTEGER: Final = 2**63 - 1
+"""The largest integer a contract field holds (a signed 64-bit integer)."""
+
 IDENTIFIER: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 """Target, predicate, source, action and condition identifiers."""
 
@@ -48,7 +51,9 @@ CLOSED_WORD: Final = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
 NOTIFICATION_ID: Final = re.compile(r"ntf_[0-9a-f]{8,64}")
 """The shape of an attention notification's identifier."""
 
-_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z")
+_TIMESTAMP = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]{1,6})?Z"
+)
 
 
 class ContractError(ValueError):
@@ -65,6 +70,26 @@ def is_closed_word(value: object) -> bool:
     """Whether ``value`` is a closed vocabulary word (a reason code, a state word)."""
 
     return isinstance(value, str) and CLOSED_WORD.fullmatch(value) is not None
+
+
+def is_whole_number(value: object) -> bool:
+    """Whether ``value`` is an integer from 0 to :data:`MAX_INTEGER` (and not a ``bool``)."""
+
+    return type(value) is int and 0 <= value <= MAX_INTEGER
+
+
+def _is_timestamp(value: object) -> bool:
+    """Whether ``value`` is a contract timestamp that names a real date and time."""
+
+    shape = _TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
+    if shape is None:
+        return False
+    year, month, day, hour, minute, second = (int(part) for part in shape.groups())
+    try:
+        datetime(year, month, day, hour, minute, second, tzinfo=UTC)
+    except ValueError:
+        return False
+    return True
 
 
 def utc_timestamp(moment: datetime | None = None) -> str:
@@ -130,7 +155,7 @@ class Observation:
             raise ContractError("observation: predicate_id is not an identifier")
         if not isinstance(self.outcome, Outcome):
             raise ContractError("observation: outcome is not an Outcome")
-        if not isinstance(self.observed_at, str) or not _TIMESTAMP.fullmatch(self.observed_at):
+        if not _is_timestamp(self.observed_at):
             raise ContractError("observation: observed_at is not a UTC timestamp")
         if not is_identifier(self.source_id):
             raise ContractError("observation: source_id is not an identifier")
@@ -138,16 +163,20 @@ class Observation:
             raise ContractError("observation: reason_code is not a closed word")
         if self.target_fingerprint is not None and not is_identifier(self.target_fingerprint):
             raise ContractError("observation: target_fingerprint is not an identifier")
-        if type(self.duration_ms) is not int or self.duration_ms < 0:
-            raise ContractError("observation: duration_ms is not a non-negative integer")
+        if not is_whole_number(self.duration_ms):
+            raise ContractError("observation: duration_ms is not a whole number in range")
         if not isinstance(self.detail, Mapping) or not all(
             is_identifier(key) and _primitive(value) for key, value in self.detail.items()
         ):
             raise ContractError("observation: detail holds something other than primitives")
         copied = dict(self.detail)
-        size = len(json.dumps(copied, separators=(",", ":"), sort_keys=True))
+        oversized = ContractError("observation: detail is larger than MAX_DETAIL_BYTES")
+        try:
+            size = len(json.dumps(copied, separators=(",", ":"), sort_keys=True))
+        except ValueError:  # an integer with more digits than Python writes out
+            raise oversized from None
         if size > MAX_DETAIL_BYTES:
-            raise ContractError("observation: detail is larger than MAX_DETAIL_BYTES")
+            raise oversized
         object.__setattr__(self, "detail", copied)  # the caller's mapping is not kept
 
     @property
@@ -191,7 +220,7 @@ class TargetAdapter(Protocol):
 
     @property
     def observation_timeout_seconds(self) -> float:
-        """How long one observation may take; the engine may allow less."""
+        """How long one look may take: above zero, at most a day; the engine may allow less."""
         ...
 
     def observe(self, target_id: str, predicate_id: str) -> Observation:
@@ -307,12 +336,9 @@ class AttentionNotice:
             if value is not None and not is_closed_word(value):
                 raise ContractError(f"notice: {name} is not a closed word")
         for name in ("desired_revision", "attempt"):
-            value = getattr(self, name)
-            if type(value) is not int or value < 0:
-                raise ContractError(f"notice: {name} is not a non-negative integer")
-        if self.settled_at is not None and (
-            not isinstance(self.settled_at, str) or not _TIMESTAMP.fullmatch(self.settled_at)
-        ):
+            if not is_whole_number(getattr(self, name)):
+                raise ContractError(f"notice: {name} is not a whole number in range")
+        if self.settled_at is not None and not _is_timestamp(self.settled_at):
             raise ContractError("notice: settled_at is not a UTC timestamp")
 
     @classmethod

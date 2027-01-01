@@ -31,7 +31,7 @@ Grant it to a monitor deliberately; a status file the orchestrator writes
 
 Refused rather than guessed: Compose v1 names or a custom ``container_name``
 (``container_missing``), more than one replica (name the index), a deadline
-that does not fit inside the look's bound.
+that does not fit inside the look's bound, or a bound longer than one day.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
+from apexai_devops_sdk._bounded import bounded_seconds
 from apexai_devops_sdk.contract import (
     ContractError,
     Observation,
@@ -54,6 +55,7 @@ from apexai_devops_sdk.contract import (
     Remedy,
     is_closed_word,
     is_identifier,
+    is_whole_number,
     utc_timestamp,
 )
 
@@ -85,7 +87,7 @@ class ComposeService:
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.project) or not _NAME.fullmatch(self.service):
             raise ContractError("compose: project and service must be Compose names")
-        if type(self.index) is not int or self.index < 1:
+        if not is_whole_number(self.index) or self.index < 1:
             raise ContractError("compose: index must be a positive integer")
 
     @property
@@ -146,7 +148,11 @@ class ComposeHealthAdapter:
             raise ContractError("compose: targets must map identifiers to ComposeService")
         if not os.path.isabs(socket_path):
             raise ContractError("compose: socket_path must be an absolute path")
-        if not 0 < deadline_seconds < observation_timeout_seconds:
+        deadline = bounded_seconds(deadline_seconds)
+        timeout = bounded_seconds(observation_timeout_seconds)
+        if deadline is None or timeout is None:
+            raise ContractError("compose: each time bound must be above zero and at most one day")
+        if deadline >= timeout:
             raise ContractError("compose: deadline_seconds must fit inside the look's bound")
         if not is_identifier(source_id):
             raise ContractError("compose: source_id must be an identifier")
@@ -164,8 +170,8 @@ class ComposeHealthAdapter:
             raise ContractError("compose: each remedy must be keyed by its own condition class")
         self._remedies = chosen
         self._clock = clock
-        self._deadline = deadline_seconds
-        self._timeout = observation_timeout_seconds
+        self._deadline = deadline
+        self._timeout = timeout
         self._source = source_id
 
     @property

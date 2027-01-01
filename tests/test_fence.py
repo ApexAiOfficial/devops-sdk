@@ -693,7 +693,11 @@ def test_constructor_requires_both_waits(tmp_path: Path, arguments: dict[str, An
         FileFence(tmp_path / "fence", **arguments)
 
 
-@pytest.mark.parametrize("epoch", [True, -1, 1.5, "1", 10**32])
+@pytest.mark.parametrize(
+    "epoch",
+    [True, -1, 1.5, "1", 10**31, 10**5000],
+    ids=["bool", "negative", "float", "text", "over-the-file", "huge"],
+)
 def test_an_invalid_epoch_is_a_contract_error_before_writing(tmp_path: Path, epoch: Any) -> None:
     fence, directory, _ = _fence(tmp_path)
 

@@ -29,7 +29,9 @@ from collections.abc import Iterable, Mapping
 from types import ModuleType
 from typing import Any, Final
 
+from apexai_devops_sdk._bounded import bounded_seconds
 from apexai_devops_sdk.contract import (
+    MAX_INTEGER,
     AcknowledgementAuthorizer,
     AttentionSink,
     ClearanceAuthorizer,
@@ -43,6 +45,7 @@ from apexai_devops_sdk.contract import (
     TargetAdapter,
     Watch,
     is_identifier,
+    is_whole_number,
 )
 
 CONTROLLER_ID: Final = re.compile(r"ctl_[0-9a-f]{32}")
@@ -221,7 +224,12 @@ class EngineTargetAdapter:
 
     @property
     def observation_timeout_seconds(self) -> float:
-        return float(self._adapter.observation_timeout_seconds)
+        timeout = bounded_seconds(self._adapter.observation_timeout_seconds)
+        if timeout is None:
+            raise ContractError(
+                "engine: observation_timeout_seconds must be above zero and at most one day"
+            )
+        return timeout
 
     def observe(self, target_id: str, predicate_id: str) -> Any:
         return to_engine_observation(self._adapter.observe(target_id, predicate_id))
@@ -234,8 +242,8 @@ class EngineTargetAdapter:
 
     def desired_revision(self, target_id: str) -> int:
         revision = self._adapter.desired_revision(target_id)
-        if type(revision) is not int or revision < 0:
-            raise ContractError("engine: desired_revision must return a non-negative integer")
+        if not is_whole_number(revision):
+            raise ContractError("engine: desired_revision must return a whole number in range")
         return revision
 
     def select_remedy(self, target_id: str, condition_class: str) -> Any:
@@ -479,7 +487,7 @@ def read_only_host_wiring(
     if (
         isinstance(max_unconfirmed_retirements, bool)
         or not isinstance(max_unconfirmed_retirements, int)
-        or max_unconfirmed_retirements < 0
+        or not 0 <= max_unconfirmed_retirements <= MAX_INTEGER
     ):
         raise ContractError("engine: max_unconfirmed_retirements must be a whole number")
     operators = _operator_authorizers(
