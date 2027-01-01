@@ -343,6 +343,23 @@ while True:
 """
 
 
+def test_no_work_is_begun_for_a_chat_once_the_deadline_has_passed(
+    tmp_path: Path, api: FakeTelegramApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preparing a request takes time too: with many chats it would add up after the deadline."""
+    begun: list[int] = []
+
+    def slow(_token: str, chat: int, _text: str, deadline: float) -> str:
+        begun.append(chat)
+        time.sleep(max(deadline - time.monotonic(), 0) + 0.01)
+        return "failed"
+
+    sink = _sink(tmp_path, api, FIRST, SECOND, deadline_seconds=0.2)
+    monkeypatch.setattr(sink, "_send", slow)
+    assert sink.offer(_notice(attempt=0)) == "failed"
+    assert begun == [FIRST]
+
+
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl makes the certificate")
 @pytest.mark.parametrize(
     ("mode", "trusted", "outcome"),

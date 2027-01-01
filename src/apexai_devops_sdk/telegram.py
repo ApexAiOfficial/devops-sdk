@@ -211,6 +211,8 @@ class TelegramAttentionSink:
         # the offer's deadline) cannot keep the chats after it from ever being tried.
         start = notice.attempt % len(owed)
         for chat in owed[start:] + owed[:start]:
+            if time.monotonic() >= deadline:
+                return FAILED  # the chats not reached are first in line at a later attempt
             status = self._send(token, chat, text, deadline)
             if status == ACCEPTED:
                 _write_marker(self._state / f"{notice.notification_id}.{chat}")

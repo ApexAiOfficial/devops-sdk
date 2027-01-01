@@ -41,7 +41,8 @@ that names the engine at all, and it contains only that conversion.
 ## Versioning
 
 - The package follows semantic versioning. Before `1.0`, a minor version may change the API.
-- The host contract has its own version (`CONTRACT_VERSION`). A change an existing adapter or sink
-  would notice raises it, and the changelog says what to change.
+- The host contract has its own version (`CONTRACT_VERSION`). A change that an adapter or
+  sink within the contract would notice raises it, and the changelog says what to change. Refusing a
+  value that could never be right does not raise it.
 - `test_engine_live.py` is the agreement check between an SDK version and an engine version, in
   the ApexAi-operated environments where both are present; it is skipped everywhere else.

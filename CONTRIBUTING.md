@@ -13,6 +13,7 @@ Issues and pull requests are welcome.
   kits. Code specific to one application belongs in that application; the engine's behaviour is
   not part of this repository.
 - Keep the standard library as the only runtime dependency.
-- A change an existing adapter or sink would notice is a contract change: raise `CONTRACT_VERSION`
-  and say what to change in `CHANGELOG.md`.
+- A change that an adapter or sink within the contract would notice is a contract change: raise
+  `CONTRACT_VERSION` and say what to change in `CHANGELOG.md`. Refusing a value that could never be
+  right is not one, but list it there too.
 - Never put a real token, key, chat id or host name in code, tests or examples.

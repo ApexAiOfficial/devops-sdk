@@ -34,7 +34,8 @@ The host contract version is still `1`.
 ### Fixed
 - `telegram.TelegramAttentionSink`: the offer's deadline covers the whole exchange. An answer that arrived a byte at a
   time, or a host with several silent addresses, could hold an offer for much longer. An answer that has arrived whole
-  is now believed even as the deadline passes; such a message was reported `failed` and sent again.
+  is now believed even as the deadline passes; such a message was reported `failed` and sent again. No further chat
+  is begun once the deadline has passed.
 - `compose.ComposeHealthAdapter`: the health word `none` means no health check (`health_undeclared`). It made both
   predicates `state_unrecognised`, so a running container was not seen as running.
 - An integer of thousands of digits is a `ContractError` in an observation's `detail`, a `ComposeService` index and a

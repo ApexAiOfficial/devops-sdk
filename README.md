@@ -703,8 +703,9 @@ or commit. Do not open a public issue for a vulnerability.
 - **Package version.** Semantic versioning. Before 1.0, a minor version may change the API.
   Every change is recorded in [CHANGELOG.md](CHANGELOG.md).
 - **Host contract version.** `apexai_devops_sdk.CONTRACT_VERSION`, currently `"1"`, is versioned
-  separately. A change an existing adapter or sink would notice raises it, and the changelog says
-  what to change.
+  separately. A change that an adapter or sink within the contract would notice raises it, and the
+  changelog says what to change. Refusing a value that could never be right, such as a date that does
+  not exist, does not raise it; the changelog lists that too.
 - **Pin a tag.** Each version is a git tag (`v0.4.0` is current). Pin a tag or a commit, never a
   branch.
 - **Python.** 3.11 or later; CI runs ruff, mypy (strict), pytest and a wheel build on 3.11, 3.12
