@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import http.client
 import os
+import shutil
+import socket
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -156,15 +161,17 @@ def test_a_payload_outside_the_contract_sends_nothing_and_is_retried(
         {"chat_ids": ()},
         {"chat_ids": (FIRST, FIRST)},
         {"chat_ids": (0,)},
+        {"chat_ids": (2**63,)},
         {"token_key": "lower"},
         {"api_base": "http://example.com"},
         {"api_base": "https://user@api.example.com"},
         {"api_base": "https://api.example.com/path"},
         {"deadline_seconds": 2.5},
+        {"deadline_seconds": float("nan")},
         {"token_file": "relative.env"},
     ],
-    ids=["no-chats", "repeated-chat", "zero-chat", "bad-key", "plain-http", "userinfo",
-         "a-path", "long-deadline", "relative-token"],
+    ids=["no-chats", "repeated-chat", "zero-chat", "huge-chat", "bad-key", "plain-http",
+         "userinfo", "a-path", "long-deadline", "nan-deadline", "relative-token"],
 )  # fmt: skip
 def test_a_bad_configuration_is_refused(
     tmp_path: Path, api: FakeTelegramApi, kwargs: dict[str, Any]
@@ -230,3 +237,144 @@ def test_a_notice_without_settled_at_is_never_rendered_as_settled() -> None:
     open_notice = dict(_notice(), settled_at=None)
     text = render(AttentionNotice.from_payload(open_notice))
     assert "settled blocked" not in text and "is blocked, not settled" in text, text
+
+
+@pytest.mark.parametrize("mode", ["drip", "drip-body"], ids=["headers", "body"])
+def test_an_answer_that_drips_is_cut_off_at_the_deadline(
+    tmp_path: Path, api: FakeTelegramApi, mode: str
+) -> None:
+    """One deadline for the whole answer, not a new one for every byte; one request."""
+
+    api.answer([mode, TELEGRAM_OK[1]])
+    began = time.monotonic()
+    assert _sink(tmp_path, api, deadline_seconds=0.5).offer(_notice()) == "failed"
+    assert time.monotonic() - began < 1.5
+    assert len(api.requests()) == 1
+
+
+def test_a_delivery_answered_as_the_deadline_passes_is_not_sent_again(
+    tmp_path: Path, api: FakeTelegramApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole answer arrived, so the message is known to be delivered: it is marked told."""
+
+    read = http.client.HTTPResponse.read
+
+    def slowly(self: http.client.HTTPResponse, *args: Any) -> bytes:
+        raw = read(self, *args)
+        time.sleep(0.6)
+        return raw
+
+    monkeypatch.setattr(http.client.HTTPResponse, "read", slowly)
+    sink = _sink(tmp_path, api, deadline_seconds=0.5)
+    assert sink.offer(_notice(attempt=1)) == "accepted"
+    assert sink.offer(_notice(attempt=2)) == "accepted"
+    assert len(api.requests()) == 1
+
+
+def _resolves_to(monkeypatch: pytest.MonkeyPatch, *ports: int, after: float = 0.0) -> None:
+    def lookup(*_args: Any, **_kwargs: Any) -> list[Any]:
+        time.sleep(after)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", p)) for p in ports]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+
+
+def test_every_address_of_the_host_shares_the_deadline(
+    tmp_path: Path, api: FakeTelegramApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with socket.socket() as full:
+        full.bind(("127.0.0.1", 0))
+        full.listen(0)
+        port = full.getsockname()[1]
+        waiting = [socket.socket() for _ in range(4)]  # fills the queue: the next one hangs
+        try:
+            for client in waiting:
+                client.setblocking(False)
+                client.connect_ex(("127.0.0.1", port))
+            _resolves_to(monkeypatch, port, port, port, port)
+            began = time.monotonic()
+            assert _sink(tmp_path, api, deadline_seconds=0.5).offer(_notice()) == "failed"
+            assert time.monotonic() - began < 1.5
+        finally:
+            for client in waiting:
+                client.close()
+
+
+def test_a_refusing_address_gives_way_to_the_next(
+    tmp_path: Path, api: FakeTelegramApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))  # bound and not listening: a connection is refused
+        _resolves_to(monkeypatch, closed.getsockname()[1], int(api.base_url.rpartition(":")[2]))
+        assert _sink(tmp_path, api).offer(_notice()) == "accepted"
+    assert len(api.requests()) == 1
+
+
+def test_nothing_is_sent_after_a_name_lookup_that_outlasts_the_deadline(
+    tmp_path: Path, api: FakeTelegramApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _resolves_to(monkeypatch, int(api.base_url.rpartition(":")[2]), after=0.3)
+    assert _sink(tmp_path, api, deadline_seconds=0.2).offer(_notice()) == "failed"
+    assert api.requests() == []
+
+
+_TLS_API = r"""
+import socket, ssl, sys, time
+certificate, key, mode = sys.argv[1:]
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(certificate, key)
+server = socket.create_server(("127.0.0.1", 0))
+print(server.getsockname()[1], flush=True)
+while True:
+    peer, _ = server.accept()
+    if mode == "silent":  # never answers the handshake
+        time.sleep(30)
+    try:
+        with context.wrap_socket(peer, server_side=True) as stream:
+            request = b""
+            while not request.endswith(b"}"):
+                request += stream.recv(65536)
+            answer = b'HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\n{"ok": true}'
+            for start in range(0, len(answer), 1 if mode == "drip" else len(answer)):
+                stream.sendall(answer[start:] if mode != "drip" else answer[start:start + 1])
+                time.sleep(0.1 if mode == "drip" else 0)
+    except OSError:
+        pass
+"""
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl makes the certificate")
+@pytest.mark.parametrize(
+    ("mode", "trusted", "outcome"),
+    [("answer", True, "accepted"), ("answer", False, "failed"),
+     ("drip", True, "failed"), ("silent", True, "failed")],
+    ids=["delivered", "untrusted-certificate", "dripping", "silent-handshake"],
+)  # fmt: skip
+def test_over_tls_the_certificate_is_checked_and_the_deadline_holds(
+    tmp_path: Path,
+    api: FakeTelegramApi,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    trusted: bool,
+    outcome: str,
+) -> None:
+    certificate, key = tmp_path / "certificate.pem", tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+         "-nodes", "-days", "2", "-subj", "/CN=localhost", "-addext",
+         "subjectAltName=DNS:localhost", "-keyout", str(key), "-out", str(certificate)],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    if trusted:
+        monkeypatch.setenv("SSL_CERT_FILE", str(certificate))
+    command = [sys.executable, "-I", "-c", _TLS_API, str(certificate), str(key), mode]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as server:
+        try:
+            assert server.stdout is not None
+            base = f"https://localhost:{int(server.stdout.readline())}"
+            sink = _sink(tmp_path, api, api_base=base, deadline_seconds=1.0)
+            began = time.monotonic()
+            assert sink.offer(_notice()) == outcome
+            assert time.monotonic() - began < 1.9
+        finally:
+            server.kill()

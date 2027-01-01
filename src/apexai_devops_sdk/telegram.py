@@ -3,10 +3,12 @@
 Send-only, built for the engine's offer semantics (see
 :class:`~apexai_devops_sdk.contract.AttentionSink`):
 
-- **One HTTPS request per recipient**, opened inside the offer. Every socket
-  operation times out at what remains of the offer's deadline (1.5 s by
-  default, inside the engine's bound), and an answer completing after it
-  counts as failed.
+- **One HTTPS request per recipient**, opened inside the offer. One deadline
+  (1.5 s by default, inside the engine's bound) covers every wait on the
+  network but the name lookup: connecting, TLS, sending, and the answer's
+  headers and body, however slowly they arrive. An answer not read whole by
+  then counts as failed. The system's resolver takes no timeout, so a slow
+  name lookup can outlast the deadline; nothing is sent after one that does.
 - **At least once across a crash, de-duplicated** by one marker file per
   ``(notification_id, chat)`` in a state directory the host owns: anything
   kept in memory would die with the offer's process.
@@ -41,18 +43,21 @@ file per notice and chat); rotating them is the operator's.
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import os
 import re
+import socket
+import ssl
 import stat
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
 from apexai_devops_sdk.config import private_directory, read_secret_file
-from apexai_devops_sdk.contract import AttentionNotice, ContractError, SinkOutcome
+from apexai_devops_sdk.contract import MAX_INTEGER, AttentionNotice, ContractError, SinkOutcome
 
 API_BASE: Final = "https://api.telegram.org"
 DEADLINE_SECONDS: Final = 1.5
@@ -111,9 +116,9 @@ class TelegramAttentionSink:
         if (
             not chats
             or len(set(chats)) != len(chats)
-            or any(type(chat) is not int or chat == 0 for chat in chats)
+            or any(type(chat) is not int or chat == 0 or abs(chat) > MAX_INTEGER for chat in chats)
         ):
-            raise ContractError("telegram: chat_ids must be distinct, non-zero integers")
+            raise ContractError("telegram: chat_ids must be distinct, non-zero 64-bit integers")
         if not Path(token_file).is_absolute() or not Path(state_dir).is_absolute():
             raise ContractError("telegram: token_file and state_dir must be absolute paths")
         if not _KEY.fullmatch(token_key):
@@ -234,38 +239,37 @@ class TelegramAttentionSink:
         return True
 
     def _send(self, token: str, chat: int, text: str, deadline: float) -> str:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return FAILED
+        """One ``sendMessage``, sent at most once, every wait on the socket inside ``deadline``."""
+
         connection: http.client.HTTPConnection
+        context: ssl.SSLContext | None = None
         if self._scheme == "https":
-            connection = http.client.HTTPSConnection(self._host, self._port, timeout=remaining)
+            context = ssl.create_default_context()
+            context.set_alpn_protocols(["http/1.1"])
+            connection = http.client.HTTPSConnection(self._host, self._port, context=context)
         else:
-            connection = http.client.HTTPConnection(self._host, self._port, timeout=remaining)
+            connection = http.client.HTTPConnection(self._host, self._port)
         body = json.dumps(
             {"chat_id": chat, "text": text, "disable_web_page_preview": True}
         ).encode()
         try:
-            connection.connect()  # TCP and TLS, inside the timeout above
-            left = deadline - time.monotonic()
-            if left <= 0 or connection.sock is None:
-                return FAILED
-            connection.sock.settimeout(left)  # re-armed for the request's own phase
-            connection.request(
-                "POST",
-                f"/bot{token}/sendMessage",
-                body=body,
-                headers={"Content-Type": "application/json", "Connection": "close"},
-            )
-            if connection.sock is not None:
-                connection.sock.settimeout(max(deadline - time.monotonic(), 0.001))
-            response = connection.getresponse()
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            # The socket is made here, not by http.client, which would give each address and
+            # each phase the whole timeout again and hide the socket once the answer begins.
+            with _connect(self._host, connection.port, context, deadline) as stream:
+                connection.sock = cast(socket.socket, _DeadlineStream(stream, deadline))
+                connection.request(
+                    "POST",
+                    f"/bot{token}/sendMessage",
+                    body=body,
+                    headers={"Content-Type": "application/json", "Connection": "close"},
+                )
+                response = connection.getresponse()  # the status line and the headers
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
         except (OSError, http.client.HTTPException):
             return FAILED
-        finally:
-            connection.close()
-        if time.monotonic() > deadline or len(raw) > MAX_RESPONSE_BYTES:
+        # An answer read whole is believed even if the deadline passed on its last byte:
+        # calling a delivered message failed would send it again.
+        if len(raw) > MAX_RESPONSE_BYTES:
             return FAILED
         if response.status in (400, 403):
             return REFUSED
@@ -276,6 +280,88 @@ class TelegramAttentionSink:
         except (UnicodeDecodeError, ValueError, RecursionError):
             return FAILED
         return ACCEPTED if isinstance(answer, dict) and answer.get("ok") is True else FAILED
+
+
+def _left(deadline: float) -> float:
+    """The seconds left before ``deadline``; ``TimeoutError`` once there are none."""
+
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("the offer's deadline has passed")
+    return left
+
+
+def _connect(
+    host: str, port: int, context: ssl.SSLContext | None, deadline: float
+) -> socket.socket:
+    """A connected socket (TLS when ``context`` is given), its addresses sharing ``deadline``.
+
+    The name lookup is the one wait the deadline cannot interrupt: the system's
+    resolver takes no timeout. A lookup that outlasts it ends here, with nothing sent.
+    """
+
+    failure: OSError = OSError("the host has no address")
+    for family, kind, protocol, _name, address in socket.getaddrinfo(
+        host, port, type=socket.SOCK_STREAM
+    ):
+        left = _left(deadline)
+        try:
+            stream = socket.socket(family, kind, protocol)
+        except OSError as unsupported:  # an address family this host has not got
+            failure = unsupported
+            continue
+        try:
+            stream.settimeout(left)
+            stream.connect(address)
+            stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if context is None:
+                return stream
+            stream.settimeout(_left(deadline))
+            return context.wrap_socket(stream, server_hostname=host)
+        except OSError as failed:
+            stream.close()
+            failure = failed
+    raise failure
+
+
+class _DeadlineStream:
+    """A connected socket as ``http.client`` uses one, every wait inside one deadline."""
+
+    def __init__(self, stream: socket.socket, deadline: float) -> None:
+        self._stream = stream
+        self._deadline = deadline
+
+    def sendall(self, data: bytes) -> None:
+        unsent = memoryview(data)
+        while unsent:
+            self._stream.settimeout(_left(self._deadline))
+            unsent = unsent[self._stream.send(unsent) :]
+
+    def makefile(self, _mode: str) -> io.BufferedReader:
+        return io.BufferedReader(_DeadlineReader(self._stream, self._deadline))
+
+    def close(self) -> None:
+        """Nothing: http.client closes before the body is read; the owner closes the socket."""
+
+
+class _DeadlineReader(io.RawIOBase):
+    """A socket's bytes, each receive given only what is left of ``deadline``.
+
+    A socket's own timeout starts again at every receive, so an answer arriving
+    a byte at a time would never meet it.
+    """
+
+    def __init__(self, stream: socket.socket, deadline: float) -> None:
+        super().__init__()
+        self._stream = stream
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        self._stream.settimeout(_left(self._deadline))
+        return self._stream.recv_into(buffer)
 
 
 def _is_marker(path: Path) -> bool:
