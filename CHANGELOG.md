@@ -4,7 +4,9 @@ All notable changes to this SDK. The format follows [Keep a Changelog](https://k
 and versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may
 change the API).
 
-## Unreleased
+## 0.4.0 (2027-01-01)
+
+The host contract version is still `1`.
 
 ### Added
 - `apexai_devops_sdk.fence`: `FileFence`, a target fence kept in files on one host, built as
@@ -12,8 +14,40 @@ change the API).
   questions; your commit path runs inside `committing(target_id, epoch)`, which raises `FenceStale` unless the
   epoch equals the floor and `FenceUnavailable` when the lock cannot be obtained within its wait. Both are
   `ContractError`s. Both waits are required, finite and above zero. Standard library only; it logs nothing.
+- `contract.is_whole_number` and `contract.MAX_INTEGER` (2^63 - 1), the range of a contract integer.
+- `testing.FakeTelegramApi`: the slow modes `drip` and `drip-body`, one byte every 0.1 seconds.
+- Package metadata names Python 3.13, which CI already tested.
+
+### Changed
+- `testing.check_target_adapter` is stricter, so an adapter that passed can now fail. It makes the forked look for
+  every pair of a target and a predicate, not only the first, and holds its answer to the same rules as the others
+  (it used to accept any `Observation`). It asks an unknown target about every predicate, and every target about an
+  unknown predicate, under names that are new at every run.
+- `statusfile.read_json_status` refuses `NaN`, `Infinity` and a number too large for a float as `<prefix>_malformed`.
+- `contract`: a timestamp is written in the digits 0 to 9 and names a real date and time (month 99 was accepted).
+  `duration_ms`, and a notice's `desired_revision` and `attempt`, are at most `MAX_INTEGER`.
+- `compose.ComposeHealthAdapter` refuses a time bound that is not finite or is longer than one day, and
+  `engine.EngineTargetAdapter` and the contract checks refuse such an `observation_timeout_seconds`.
+- `config.integers` takes a sign and the digits 0 to 9 only; `1_000` and the digits of other scripts were accepted.
+  `telegram.TelegramAttentionSink` refuses a chat id beyond 64 bits.
+
+### Fixed
+- `telegram.TelegramAttentionSink`: the offer's deadline covers the whole exchange. An answer that arrived a byte at a
+  time, or a host with several silent addresses, could hold an offer for much longer. An answer that has arrived whole
+  is now believed even as the deadline passes; such a message was reported `failed` and sent again.
+- `compose.ComposeHealthAdapter`: the health word `none` means no health check (`health_undeclared`). It made both
+  predicates `state_unrecognised`, so a running container was not seen as running.
+- An integer of thousands of digits is a `ContractError` in an observation's `detail`, a `ComposeService` index and a
+  `FileFence` epoch, and a violation in the contract checks; each raised something else. A huge `max_bytes` no longer
+  raises in `read_json_status` and `read_secret_file`.
+- `examples/compose_monitor` declares its watches; it declared none, so it asked for no looks.
+- `examples/custom_adapter.py` answers `unobservable` for a heartbeat that cannot be right. One from the future or in
+  milliseconds read as healthy, and a huge one raised.
 
 ### Documentation
+- What a deadline covers, and that it does not cover the Telegram sink's name lookup: the system's resolver takes no
+  timeout.
+- What the contract checks do, pair by pair.
 - `docs/design/file-fence.md`: built. Two rules added while building it: the filesystem check reads only
   `/proc/self/mountinfo`, and a raise whose directory `fsync` fails after the rename answers `False` while the
   floor may already read the new epoch (never a lower one).
