@@ -57,6 +57,7 @@ def _adapter(socket_path: str, **kwargs: Any) -> ComposeHealthAdapter:
         ("running", "unhealthy", H, B),
         ("running", "starting", H, U),
         ("running", None, H, U),
+        ("running", "none", H, U),
         ("exited", "unhealthy", B, U),
         ("dead", None, B, U),
         ("restarting", "starting", B, U),
@@ -205,10 +206,14 @@ def test_remedies_are_offered_only_for_their_own_condition() -> None:
         {"socket_path": "relative.sock"},
         {"deadline_seconds": 5.0},
         {"deadline_seconds": 0},
+        {"deadline_seconds": float("nan")},
+        {"observation_timeout_seconds": float("inf")},
+        {"deadline_seconds": 1e300, "observation_timeout_seconds": 1e301},
+        {"observation_timeout_seconds": 10**400},
         {"source_id": "bad source"},
     ],
     ids=["no-targets", "bad-target", "not-a-service", "relative-socket", "deadline-too-long",
-         "no-deadline", "bad-source"],
+         "no-deadline", "nan-deadline", "infinite-timeout", "ages", "huge-timeout", "bad-source"],
 )  # fmt: skip
 def test_a_bad_configuration_is_refused(kwargs: dict[str, Any]) -> None:
     options: dict[str, Any] = {"targets": {TARGET: WHERE}, "socket_path": "/run/x.sock"}
@@ -221,8 +226,9 @@ def test_a_bad_configuration_is_refused(kwargs: dict[str, Any]) -> None:
 def test_compose_names_are_checked() -> None:
     with pytest.raises(ContractError):
         ComposeService("Bad Project", "app")
-    with pytest.raises(ContractError):
-        ComposeService("example", "app", index=0)
+    for index in (0, 10**5000):
+        with pytest.raises(ContractError):
+            ComposeService("example", "app", index=index)
     with pytest.raises(ContractError):
         ComposePredicates(down_condition="Service Down")
     assert ComposeService("example", "app", 2).container == "example-app-2"
@@ -237,3 +243,11 @@ def test_the_adapter_meets_the_contract(daemon: FakeDockerDaemon) -> None:
 def test_the_two_condition_classes_must_differ() -> None:
     with pytest.raises(ContractError):
         ComposePredicates(down_condition="service_bad", unhealthy_condition="service_bad")
+
+
+@pytest.mark.parametrize("health", [None, "none"], ids=["left-out", "the-word-none"])
+def test_a_container_without_a_health_check_says_so(
+    daemon: FakeDockerDaemon, health: str | None
+) -> None:
+    look = _adapter(daemon.serve(_answer("running", health))).observe(TARGET, HEALTHY)
+    assert (look.outcome, look.reason_code) == (U, "health_undeclared")

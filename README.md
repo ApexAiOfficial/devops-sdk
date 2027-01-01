@@ -12,8 +12,8 @@ sink, and an offline kit for testing your own adapters against that contract.
 | | Today |
 |---|---|
 | **Source** | Public on GitHub under the [Apache License 2.0](LICENSE). |
-| **Version** | `0.3.0`, alpha. Pre-1.0: a minor version may change the API. Host contract version `1`. |
-| **Releases** | Git tags `v0.1.0`, `v0.1.1`, `v0.2.0` and `v0.3.0`. There is no GitHub release and no published wheel. |
+| **Version** | `0.4.0`, alpha. Pre-1.0: a minor version may change the API. Host contract version `1`. |
+| **Releases** | Git tags `v0.1.0`, `v0.1.1`, `v0.2.0`, `v0.3.0` and `v0.4.0`. There is no GitHub release and no published wheel. |
 | **Package indexes** | Not on PyPI or any other package index. Install from a tag, as shown [below](#installation). |
 | **Runtime** | Python 3.11 or later, on Linux. No dependencies beyond the standard library. |
 | **The DevOps engine** | Required for real operation. It is proprietary, in development, and runs only in environments ApexAi operates: it is **not distributed, licensed or sold** to customers. For customers, DevOps is planned as an ApexAi-managed service; there is no hosted service, sign-up, or public endpoint yet. |
@@ -50,12 +50,12 @@ described, with its current status, at [apexaiofficial.com/devops](https://apexa
 |---|---|
 | `apexai_devops_sdk.contract` | The host contract: `Observation`, `Outcome`, `Remedy`, the `TargetAdapter` and `AttentionSink` protocols, `AttentionNotice`, `SinkOutcome`, `Watch`, `OperatorDecision` and the four operator-act authorizer protocols (`RetirementAuthorizer`, `AcknowledgementAuthorizer`, `ClearanceAuthorizer`, `InventoryConfirmationAuthorizer`; `docs/contract.md`, "Operator acts"), `utc_timestamp`, `ContractError`. Re-exported from `apexai_devops_sdk`. |
 | `apexai_devops_sdk.compose` | `ComposeHealthAdapter`: watches Docker Compose service containers through the Docker Engine API (running state and the image's own `HEALTHCHECK`). |
-| `apexai_devops_sdk.statusfile` | `read_json_status`: a bounded, link-safe read of a JSON status file that another process writes. |
+| `apexai_devops_sdk.statusfile` | `read_json_status`: a size-capped, link-safe read of a JSON status file that another process writes. |
 | `apexai_devops_sdk.telegram` | `TelegramAttentionSink`: delivers attention notices to Telegram chats, at least once and de-duplicated. |
 | `apexai_devops_sdk.config` | Settings parsing that refuses rather than guesses (`SettingError`), and secrets read from owner-only files. |
 | `apexai_devops_sdk.testing` | `assert_target_adapter` and `check_target_adapter` for your own adapter, and offline fakes: `FakeDockerDaemon`, `FakeTelegramApi`. |
 | `apexai_devops_sdk.engine` | The run-time bridge to the engine (`EngineTargetAdapter`, `read_only_host_wiring`, `engine_available`, `EngineUnavailable`). |
-| `apexai_devops_sdk.fence` | `FileFence`: a target fence kept in files on one host, for a host whose state lives in files. The engine's account raises each target's floor; your commit path commits only inside `committing(target_id, epoch)`, which refuses a stale epoch (`FenceStale`) or an unavailable lock (`FenceUnavailable`). Only a host that registers a remedy needs a fence; see [`docs/design/file-fence.md`](docs/design/file-fence.md). |
+| `apexai_devops_sdk.fence` | `FileFence` (from `v0.4.0`): a target fence kept in files on one host, for a host whose state lives in files. The engine's account raises each target's floor; your commit path commits only inside `committing(target_id, epoch)`, which refuses a stale epoch (`FenceStale`) or an unavailable lock (`FenceUnavailable`). Only a host that registers a remedy needs a fence; see [`docs/design/file-fence.md`](docs/design/file-fence.md). |
 
 The package has no command-line tool and does not contain the engine. It has no client for any
 ApexAi service: it never contacts ApexAi and needs no ApexAi account or key.
@@ -84,6 +84,7 @@ belongs in the SDK, in your application, and in the engine.
 | Read a status file, parse settings, read owner-only secrets | Yes |
 | Offer a notice to `TelegramAttentionSink` yourself | Yes |
 | Use `FakeDockerDaemon` and `FakeTelegramApi` in tests | Yes |
+| Raise and read a `FileFence` floor, and commit under it, in tests | Yes |
 | Observe the targets you declare on a schedule | No: the engine's job |
 | Open incidents, make decisions, and offer attention notices to your sink | No: the engine's job |
 | Run a registered `Remedy`, under the engine's authority and policy | No: the engine's job |
@@ -113,18 +114,18 @@ working on the SDK itself.
 ### From a version tag (recommended)
 
 ```bash
-python -m pip install "apexai-devops-sdk @ git+https://github.com/ApexAiOfficial/devops-sdk@v0.3.0"
+python -m pip install "apexai-devops-sdk @ git+https://github.com/ApexAiOfficial/devops-sdk@v0.4.0"
 ```
 
 Check the install:
 
 ```bash
 python -c "import apexai_devops_sdk as sdk; print(sdk.__version__, sdk.CONTRACT_VERSION)"
-# 0.3.0 1
+# 0.4.0 1
 ```
 
-Use `v0.3.0`, the latest tag. In `v0.1.0`, `check_target_adapter` raised instead of reporting an adapter whose
-`observation_timeout_seconds` raises on Python 3.11 (see [CHANGELOG.md](CHANGELOG.md)).
+Use `v0.4.0`, the latest tag. It is the first with `apexai_devops_sdk.fence`; what else changed in each
+version is in [CHANGELOG.md](CHANGELOG.md).
 
 `pip install apexai-devops-sdk` without a URL fails with "No matching distribution found",
 because the package is not on PyPI.
@@ -136,7 +137,7 @@ Pin the same direct reference in your `pyproject.toml`:
 ```toml
 [project]
 dependencies = [
-  "apexai-devops-sdk @ git+https://github.com/ApexAiOfficial/devops-sdk@v0.3.0",
+  "apexai-devops-sdk @ git+https://github.com/ApexAiOfficial/devops-sdk@v0.4.0",
 ]
 
 # Only if your package builds with hatchling, which refuses direct references by default:
@@ -153,12 +154,12 @@ To install without fetching from GitHub at deploy time, build the wheel once fro
 its hash, and install only that file:
 
 ```bash
-git clone --depth 1 --branch v0.3.0 https://github.com/ApexAiOfficial/devops-sdk.git
+git clone --depth 1 --branch v0.4.0 https://github.com/ApexAiOfficial/devops-sdk.git
 python -m pip wheel ./devops-sdk --no-deps -w dist
-python -m pip hash dist/apexai_devops_sdk-0.3.0-py3-none-any.whl
+python -m pip hash dist/apexai_devops_sdk-0.4.0-py3-none-any.whl
 # --hash=sha256:<the hash of the wheel you built>
 
-echo "apexai-devops-sdk==0.3.0 --hash=sha256:<the hash of the wheel you built>" > requirements-sdk.txt
+echo "apexai-devops-sdk==0.4.0 --hash=sha256:<the hash of the wheel you built>" > requirements-sdk.txt
 python -m pip install --no-index --find-links dist --require-hashes -r requirements-sdk.txt
 ```
 
@@ -368,24 +369,28 @@ def test_the_adapter_meets_the_contract() -> None:
         assert_target_adapter(adapter, targets=["orders"], predicates=[PREDICATE])
 ```
 
-For every declared target and predicate, `assert_target_adapter` checks that:
+For every pair of a declared target and a declared predicate, `assert_target_adapter` checks that:
 
-- `observe` answers twice in a row with an `Observation` for the same target and predicate, within
+- `observe` answers twice in a row with an `Observation` for that target and predicate, within
   `observation_timeout_seconds`;
-- `target_fingerprint` is a stable identifier and `desired_revision` a non-negative integer;
+- `observe` answers once more in a forked child, held to the same rules (`forked=False` skips that);
 - `condition_class` and `select_remedy` handle a broken observation, including a synthetic one,
   and any remedy is for that same condition.
 
-It also checks, once, that `observe` answers in a forked child for the first declared target and
-predicate (`forked=False` skips that), and that an unknown target and an unknown predicate are never
-observed conclusively.
+For every declared target it checks that `target_fingerprint` is a stable identifier and
+`desired_revision` a whole number. And it checks that an unknown target, for each declared predicate,
+and an unknown predicate, for each declared target, are never observed conclusively; their names are
+new at every run.
+
+Only the look in the forked child is stopped when its time is up: an `observe` that never returns
+hangs the check, so run it under your test runner's own timeout.
 
 It raises one `AssertionError` listing every violation. `check_target_adapter` takes the same
 arguments and returns the list instead. The checks judge the contract only: whether a given state
 should count as broken is your own test to write, as the first two tests above do.
 
 [examples/custom_adapter.py](examples/custom_adapter.py) is a complete adapter for a service that
-writes a heartbeat file, with its contract test. Run it with `pytest examples/custom_adapter.py`
+writes a heartbeat file, with its tests. Run them with `pytest examples/custom_adapter.py`
 from a clone.
 
 ## Read a status file
@@ -408,6 +413,11 @@ group nor others can write, is read up to `max_bytes` (64 KiB by default), and m
 object. Pass `trusted_owners={uid, ...}` to also require the writer's account. Every failure is a
 closed refusal code: `<prefix>_missing`, `_unreadable`, `_not_a_file`, `_unsafe`, `_oversized` or
 `_malformed`. It never raises for the file's sake and never copies file content into a refusal.
+
+Every float in the document is finite: a file holding `NaN`, `Infinity` or a number too large for a
+float (`1e999`) is `_malformed`. An integer keeps its full size. Before you judge a value, check that
+it is plausible, and answer `UNOBSERVABLE` when it is not: a time in the future, or in milliseconds,
+would otherwise read as fresh. [examples/custom_adapter.py](examples/custom_adapter.py) shows how.
 
 ## Deliver attention notices to Telegram
 
@@ -483,7 +493,7 @@ text built from the notice's identifiers and closed words; pass `render=` for yo
 | `setting(environ, name, default="")` | The stripped value, or `default` when unset or blank. |
 | `absolute_path(environ, name, default="")` | A `Path`; refuses a relative or empty one. |
 | `identifiers(environ, name)` | A tuple of distinct, comma-separated contract identifiers. |
-| `integers(environ, name)` | A tuple of distinct, non-zero integers, such as chat ids. |
+| `integers(environ, name)` | A tuple of distinct, non-zero integers, such as chat ids, written in the digits 0 to 9. |
 | `environment_key(value, name=...)` | An `UPPER_CASE` key name. |
 | `read_secret_file(path, key, pattern=None)` | One value from an owner-only `KEY=value` file, or `None`. |
 | `private_directory(path)` | Whether `path` is a real directory owned by this user and writable by no one else. |
@@ -599,9 +609,23 @@ answer of `failed` or `refused`.
 
 The SDK does not retry. `ComposeHealthAdapter` makes one request per `observe`, inside a 3-second
 deadline by default (`deadline_seconds=`). `TelegramAttentionSink` makes at most one request per
-chat per `offer`, inside a 1.5-second deadline for the whole offer by default. Under the engine, a
-`failed` offer is offered again later, each retry starting at a different chat so one slow chat
-cannot starve the others. Without the engine, retrying is up to the caller.
+chat per `offer`, inside a 1.5-second deadline for the whole offer by default (see
+[what a deadline covers](#what-a-deadline-covers)). Under the engine, a `failed` offer is offered
+again later, each retry starting at a different chat so one slow chat cannot starve the others. If a
+request was sent and its answer never came whole, that retry can repeat the message. Without the
+engine, retrying is up to the caller.
+
+### What a deadline covers
+
+- **`ComposeHealthAdapter`:** the whole look. Connecting to the socket, sending, and reading the
+  answer share one deadline, however slowly the answer arrives.
+- **`TelegramAttentionSink`:** every wait on the network but one. Connecting (to all of the host's
+  addresses together), TLS, sending, and reading the answer's headers and body share the offer's
+  deadline. **The name lookup is not covered:** the system's resolver takes no timeout, so a slow one
+  can make an `offer` last longer. Nothing is sent after a lookup that outlasts the deadline. If
+  that matters to you, run a caching resolver on the host, and set its timeouts.
+- **Reads of local files** (a status file, a secret, a marker) are capped in size, not in time. Keep
+  them on a local filesystem: one on a network mount can hang.
 
 ### Compose reason codes
 
@@ -613,7 +637,7 @@ cannot starve the others. Without the engine, retrying is up to the caller.
 | `container_missing` | No container named `<project>-<service>-<index>`. Compose v1 names, a custom `container_name`, and other replicas are not matched; set `ComposeService(..., index=N)` for a replica. |
 | `container_mismatch` | The container lacks matching `com.docker.compose.project` and `com.docker.compose.service` labels. |
 | `container_<state>` | The container is `created`, `paused` or `removing`, or, for the health predicate, not running. |
-| `health_starting`, `health_undeclared` | The health check is still starting, or the image declares none. |
+| `health_starting`, `health_undeclared` | The health check is still starting, or the container has none. |
 | `daemon_refused`, `response_malformed`, `response_oversized`, `state_unrecognised` | The daemon answered with an error status, an unreadable or over-256-KiB answer, or a state word the adapter does not know. |
 
 ### Common problems
@@ -630,6 +654,7 @@ cannot starve the others. Without the engine, retrying is up to the caller.
 | `EngineUnavailable: the DevOps engine's host interface is not installed` | Expected everywhere outside an ApexAi-operated engine environment. Everything outside `apexai_devops_sdk.engine` still works. |
 | `check_target_adapter` reports `observe raised ConnectionError (answer unobservable instead)` | `observe` let an exception escape. Catch it and return `Outcome.UNOBSERVABLE` with a reason code. |
 | `check_target_adapter` reports `an unknown target or predicate was observed conclusively` | `observe` answered healthy or broken for a target or predicate it does not watch. Answer `UNOBSERVABLE`. |
+| `check_target_adapter` reports `observation_timeout_seconds is not above zero and at most one day` | The property is not a number, or is zero, negative, NaN, infinite, or longer than a day. |
 | On `v0.1.0` with Python 3.11, `check_target_adapter` raises instead of reporting | Fixed in `v0.1.1`. Upgrade. |
 
 ## Security and privacy
@@ -678,9 +703,10 @@ or commit. Do not open a public issue for a vulnerability.
 - **Package version.** Semantic versioning. Before 1.0, a minor version may change the API.
   Every change is recorded in [CHANGELOG.md](CHANGELOG.md).
 - **Host contract version.** `apexai_devops_sdk.CONTRACT_VERSION`, currently `"1"`, is versioned
-  separately. A change an existing adapter or sink would notice raises it, and the changelog says
-  what to change.
-- **Pin a tag.** Each version is a git tag (`v0.3.0` is current). Pin a tag or a commit, never a
+  separately. A change that an adapter or sink within the contract would notice raises it, and the
+  changelog says what to change. Refusing a value that could never be right, such as a date that does
+  not exist, does not raise it; the changelog lists that too.
+- **Pin a tag.** Each version is a git tag (`v0.4.0` is current). Pin a tag or a commit, never a
   branch.
 - **Python.** 3.11 or later; CI runs ruff, mypy (strict), pytest and a wheel build on 3.11, 3.12
   and 3.13.
@@ -695,7 +721,8 @@ or commit. Do not open a public issue for a vulnerability.
 | [docs/contract.md](docs/contract.md) | The host contract, version 1: `TargetAdapter`, `Observation`, `Remedy`, `AttentionSink` and `AttentionNotice`. |
 | [docs/adapters.md](docs/adapters.md) | `ComposeHealthAdapter`, `read_json_status`, `TelegramAttentionSink`, `config`, and the `testing` kit. |
 | [docs/architecture.md](docs/architecture.md) | What belongs in the SDK, in your application, and in the engine; versioning. |
-| [examples/custom_adapter.py](examples/custom_adapter.py) | A complete custom adapter with its contract test. |
+| [docs/design/file-fence.md](docs/design/file-fence.md) | `FileFence`: what a fence is for, its rules, and its limits. |
+| [examples/custom_adapter.py](examples/custom_adapter.py) | A complete custom adapter with its tests. |
 | [examples/compose_monitor/](examples/compose_monitor/) | A complete read-only monitor host package. |
 | [CHANGELOG.md](CHANGELOG.md) | Every version and what changed. |
 

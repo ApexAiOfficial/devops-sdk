@@ -121,3 +121,35 @@ def test_a_prefix_that_would_overflow_a_closed_word_is_refused(tmp_path: Path) -
     with pytest.raises(ContractError):
         read_json_status(tmp_path / "x.json", prefix="p" * 53)
     assert read_json_status(tmp_path / "x.json", prefix="p" * 52).refusal == "p" * 52 + "_missing"
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+def test_a_status_file_never_hands_over_a_number_that_is_not_finite(
+    tmp_path: Path, number: str
+) -> None:
+    path = tmp_path / "state.json"
+    path.write_text('{"load": [1.5, ' + number + "]}", encoding="utf-8")
+    path.chmod(0o644)
+    assert read_json_status(path).refusal == "status_malformed"
+    path.write_text('{"load": [1.5, 2e3, 7]}', encoding="utf-8")
+    assert read_json_status(path).document == {"load": [1.5, 2000.0, 7]}
+
+
+def test_a_read_limit_of_any_size_reads_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({"x": "y" * 3_000_000}), encoding="utf-8")
+    path.chmod(0o600)
+    assert read_json_status(path, max_bytes=10**30).ok
+    assert read_json_status(path, max_bytes=path.stat().st_size).ok
+    assert read_json_status(path, max_bytes=path.stat().st_size - 1).refusal == "status_oversized"
+    assert read_secret_file(_secret(tmp_path, "KEY=value\n"), "KEY", max_bytes=10**30) == "value"
+
+
+@pytest.mark.parametrize(
+    "value", ["1_000", "\u0661\u0662", "\uff11", "1.0", "9" * 5000],
+    ids=["underscore", "arabic-digits", "full-width", "decimal", "huge"],
+)  # fmt: skip
+def test_integers_are_plain_digits(value: str) -> None:
+    with pytest.raises(SettingError, match="comma-separated integers"):
+        integers({"CHATS": value}, "CHATS")
+    assert integers({"CHATS": "-100123, +7"}, "CHATS") == (-100123, 7)

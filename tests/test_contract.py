@@ -18,6 +18,7 @@ from apexai_devops_sdk import (
     TargetAdapter,
     utc_timestamp,
 )
+from apexai_devops_sdk.contract import MAX_INTEGER
 
 NOTICE: dict[str, Any] = {
     "notification_id": "ntf_" + "a" * 32,
@@ -179,3 +180,33 @@ def test_a_caller_s_mapping_is_not_kept() -> None:
     observation = _observation(detail=mine)
     mine["state"] = "exited"
     assert observation.detail == {"state": "running"}
+
+
+NOT_TIMESTAMPS = {
+    "arabic-digits": "\u0662\u0660\u0662\u0666-10-29T07:00:00Z",
+    "month-99": "2026-99-29T07:00:00Z",
+    "february-30": "2026-02-30T07:00:00Z",
+    "hour-24": "2026-10-29T24:00:00Z",
+    "year-0": "0000-10-29T07:00:00Z",
+}
+
+
+@pytest.mark.parametrize("moment", NOT_TIMESTAMPS.values(), ids=NOT_TIMESTAMPS.keys())
+def test_a_timestamp_is_ascii_and_a_real_moment(moment: str) -> None:
+    with pytest.raises(ContractError):
+        _observation(observed_at=moment)
+    with pytest.raises(ContractError):
+        AttentionNotice.from_payload({**NOTICE, "settled_at": moment})
+    assert _observation(observed_at="2028-02-29T23:59:59.5Z")
+
+
+def test_an_integer_no_store_could_hold_is_refused() -> None:
+    for huge in (MAX_INTEGER + 1, 10**5000):
+        with pytest.raises(ContractError):
+            _observation(duration_ms=huge)
+        for name in ("desired_revision", "attempt"):
+            with pytest.raises(ContractError):
+                AttentionNotice.from_payload({**NOTICE, name: huge})
+    with pytest.raises(ContractError, match="larger than MAX_DETAIL_BYTES"):
+        _observation(detail={"count": 10**5000})
+    assert _observation(duration_ms=MAX_INTEGER).duration_ms == MAX_INTEGER

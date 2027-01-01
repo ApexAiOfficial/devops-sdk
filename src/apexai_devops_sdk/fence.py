@@ -105,10 +105,10 @@ class FileFence:
         if type(epoch) is not int or epoch < 0:
             raise ContractError("file fence: epoch must be a non-negative integer")
         assert isinstance(epoch, int)
-        raw = f"{epoch}\n".encode("ascii")
-        if len(raw) > _MAX_FLOOR_BYTES:
+        # Compared as a number: writing out a huge integer can itself raise.
+        if epoch >= 10 ** (_MAX_FLOOR_BYTES - 1):
             raise ContractError("file fence: epoch is too large for a floor")
-        return epoch, raw
+        return epoch, f"{epoch}\n".encode("ascii")
 
     def fence_capability(self, target_id: str) -> bool:
         """Whether the configured directory can safely hold this target's floor."""

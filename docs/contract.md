@@ -14,10 +14,10 @@ question it is asked, when it is asked.
 
 | Member | Contract |
 |---|---|
-| `observation_timeout_seconds` | How long one observation may take. The engine may allow less, never more. |
+| `observation_timeout_seconds` | How long one observation may take: above zero, at most one day. The engine may allow less, never more. |
 | `observe(target_id, predicate_id)` | A fresh `Observation` of that predicate on that target, now. |
 | `target_fingerprint(target_id)` | A stable identifier of what the target currently *is*. Change it when the target is replaced by something different (for example, the same store re-created for another bot). |
-| `desired_revision(target_id)` | The revision of the target's desired state, or `0` if your system has none. A new revision is a new decision. |
+| `desired_revision(target_id)` | The revision of the target's desired state, or `0` if your system has none; at most 2^63 - 1. A new revision is a new decision. |
 | `condition_class(observation)` | For a broken observation, the durable name of the condition (`service_down`). |
 | `select_remedy(target_id, condition_class)` | A registered `Remedy`, or `None` for detection only. |
 
@@ -31,7 +31,8 @@ Every member runs inside the engine's time bound, possibly in a forked child pro
 - **Never raise for the target's sake.** An exception is an error, never a finding. When you
   cannot tell, return `UNOBSERVABLE` with a closed reason code.
 - **Never guess.** Only `OBSERVED_BROKEN` can lead to a decision. A value you do not recognise is
-  `UNOBSERVABLE`, not broken and not healthy.
+  `UNOBSERVABLE`, not broken and not healthy. So is a value that cannot be right: NaN, a time in the
+  future, a negative count.
 - **Watch your source too.** `UNOBSERVABLE` never raises attention, so a target whose every look
   is unobservable is silent. If your source can stop answering, give it its own predicate that is
   conclusively broken when the source is stale or gone (a status file older than its bound, say),
@@ -46,10 +47,10 @@ Every member runs inside the engine's time bound, possibly in a forked child pro
 |---|---|---|
 | `target_id`, `predicate_id`, `source_id` | identifier | `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` |
 | `outcome` | `Outcome` | `observed_healthy`, `observed_broken`, `unobservable`, `error` |
-| `observed_at` | timestamp | ISO 8601 in UTC, ending in `Z` (`utc_timestamp()`) |
+| `observed_at` | timestamp | ISO 8601 in UTC, a real date and time, ending in `Z` (`utc_timestamp()`) |
 | `reason_code` | closed word | `[a-z0-9][a-z0-9_.:-]{0,63}`, or empty |
 | `target_fingerprint` | identifier or `None` | |
-| `duration_ms` | int ≥ 0 | |
+| `duration_ms` | int ≥ 0 | at most 2^63 - 1 |
 | `detail` | mapping | identifier keys, primitive values, ≤ 4096 bytes |
 
 ## `Remedy`

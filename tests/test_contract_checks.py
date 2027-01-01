@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from typing import Any
 
 import pytest
@@ -100,21 +102,15 @@ class _Slow(_Adapter):
     observation_timeout_seconds = 0.05
 
     def observe(self, target_id: str, predicate_id: str) -> Observation:
-        import time
-
         time.sleep(0.1)
         return super().observe(target_id, predicate_id)
 
 
 class _ForkHostile(_Adapter):
     def __init__(self) -> None:
-        import os
-
         self.parent = os.getpid()
 
     def observe(self, target_id: str, predicate_id: str) -> Observation:
-        import os
-
         if os.getpid() != self.parent:
             raise RuntimeError("not fork-safe")
         return super().observe(target_id, predicate_id)
@@ -159,3 +155,86 @@ def test_the_fork_check_can_be_skipped() -> None:
     assert (
         check_target_adapter(_ForkHostile(), targets=["web"], predicates=["up"], forked=False) == []
     )
+
+
+def _look(target_id: str, predicate_id: str, outcome: Outcome) -> Observation:
+    return Observation(
+        target_id=target_id, predicate_id=predicate_id, outcome=outcome,
+        observed_at=utc_timestamp(), source_id="example",
+    )  # fmt: skip
+
+
+class _WrongInTheChild(_ForkHostile):
+    """Correct in this process; in the engine's child it answers about another target."""
+
+    def observe(self, target_id: str, predicate_id: str) -> Observation:
+        here = os.getpid() == self.parent
+        return _Adapter.observe(self, target_id if here else "another-target", predicate_id)
+
+
+class _SlowInTheChild(_ForkHostile):
+    observation_timeout_seconds = 0.2
+
+    def observe(self, target_id: str, predicate_id: str) -> Observation:
+        if os.getpid() != self.parent:
+            time.sleep(0.4)
+        return _Adapter.observe(self, target_id, predicate_id)
+
+
+class _HungInTheChild(_ForkHostile):
+    observation_timeout_seconds = 0.2
+
+    def observe(self, target_id: str, predicate_id: str) -> Observation:
+        if os.getpid() != self.parent:
+            time.sleep(60)
+        return _Adapter.observe(self, target_id, predicate_id)
+
+
+class _ForkHostileLater(_ForkHostile):
+    """Only its second predicate is not fork-safe."""
+
+    def observe(self, target_id: str, predicate_id: str) -> Observation:
+        if predicate_id == "fresh" and os.getpid() != self.parent:
+            raise RuntimeError("not fork-safe")
+        return _look(target_id, predicate_id, Outcome.UNOBSERVABLE)
+
+
+class _KnowsTheCheck(_Adapter):
+    """Guesses about everything it does not watch, but for the names it expects to be tried."""
+
+    def observe(self, target_id: str, predicate_id: str) -> Observation:
+        tried = {"contract-check-unknown-target", "contract-check-unknown-predicate"}
+        known = not tried & {target_id, predicate_id}
+        outcome = Outcome.OBSERVED_HEALTHY if known else Outcome.UNOBSERVABLE
+        return _look(target_id, predicate_id, outcome)
+
+
+class _GuessesOnePredicate(_Adapter):
+    """Checks its target for the first predicate and forgets to for the second."""
+
+    def observe(self, target_id: str, predicate_id: str) -> Observation:
+        known = predicate_id == "fresh" or (predicate_id == "up" and target_id == "web")
+        outcome = Outcome.OBSERVED_HEALTHY if known else Outcome.UNOBSERVABLE
+        return _look(target_id, predicate_id, outcome)
+
+
+@pytest.mark.parametrize(
+    ("adapter", "found"),
+    [
+        (_WrongInTheChild(), "(in a forked child): the observation names another target"),
+        (_SlowInTheChild(), "(in a forked child): observe took longer"),
+        (_HungInTheChild(), "(in a forked child): observe did not answer"),
+        (_ForkHostileLater(), "web/fresh (in a forked child): observe raised RuntimeError"),
+        (_KnowsTheCheck(), "unknown target or predicate was observed conclusively"),
+        (_GuessesOnePredicate(), "unknown target or predicate was observed conclusively"),
+        (_broken(observation_timeout_seconds=10**400), "observation_timeout_seconds"),
+        (_broken(observation_timeout_seconds=1e12), "observation_timeout_seconds"),
+        (_broken(desired_revision=lambda t: 10**5000), "desired_revision"),
+    ],
+    ids=["wrong-in-the-child", "slow-in-the-child", "hung-in-the-child",
+         "second-predicate-not-fork-safe", "knows-the-check", "guesses-one-predicate",
+         "huge-timeout", "ages-of-timeout", "huge-revision"],
+)  # fmt: skip
+def test_a_wrong_adapter_does_not_pass(adapter: object, found: str) -> None:
+    problems = check_target_adapter(adapter, targets=["web"], predicates=["up", "fresh"])
+    assert any(found in problem for problem in problems), problems

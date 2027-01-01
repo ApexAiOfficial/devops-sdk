@@ -9,8 +9,10 @@ record what they were asked and answer what the test configures.
   ``stall`` (never answers), ``flood`` (never stops), ``hold`` (keeps the
   connection open after answering) and ``drip`` (one byte every 0.1 s).
 - :class:`FakeTelegramApi`: an HTTP server on loopback answering
-  ``sendMessage`` per chat with a configured status and body (or ``stall``),
-  each request on its own thread, so one stalled chat does not hold others.
+  ``sendMessage`` per chat with a configured status and body, each request on
+  its own thread, so one slow chat does not hold others. In place of the
+  status, ``stall`` never answers, ``drip`` sends a whole 200 answer one byte
+  every 0.1 s, and ``drip-body`` sends its headers at once and drips the rest.
   It records each request's path, which carries the bot token (the Bot API's
   design): use it with synthetic tokens only, never a real one.
 """
@@ -91,6 +93,18 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(30)
             return
         data = answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
+        if status in ("drip", "drip-body"):
+            head = b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(data)
+            if status == "drip-body":
+                self.wfile.write(head)
+                head = b""
+            try:
+                for byte in head + data:
+                    self.wfile.write(bytes((byte,)))
+                    time.sleep(0.1)
+            except OSError:
+                pass
+            return
         self.send_response(status)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -215,7 +229,11 @@ class FakeTelegramApi:
         self.base_url = f"http://127.0.0.1:{int(self._process.stdout.readline())}"
 
     def answer(self, default: list[Any], **per_chat: list[Any]) -> None:
-        """Answer every chat with ``default`` (``[status, body]``), or per chat id."""
+        """Answer every chat with ``default``, or per chat id.
+
+        Each is ``[status, body]``, the status a number or one of the slow modes
+        ``stall``, ``drip`` and ``drip-body``.
+        """
 
         staged = self._config.with_suffix(".new")  # re-read per request: never torn
         staged.write_text(json.dumps({"*": default, **per_chat}), encoding="utf-8")

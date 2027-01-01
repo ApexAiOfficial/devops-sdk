@@ -1,7 +1,7 @@
 # Design note: a file-backed target fence
 
-**Status:** decided, and built in `apexai_devops_sdk.fence` (2026-11-16; its open questions are settled at the
-end). Nothing changes for a read-only host: a monitor that registers no remedy needs no fence.
+**Status:** decided, and built in `apexai_devops_sdk.fence` (2026-11-16, released in 0.4.0; its open questions are
+settled at the end). Nothing changes for a read-only host: a monitor that registers no remedy needs no fence.
 
 ## What a fence is for
 
